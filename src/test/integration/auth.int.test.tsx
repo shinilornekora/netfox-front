@@ -19,6 +19,22 @@ describe('вход, регистрация и гарды', () => {
     expect(db.users.some((u) => u.email === 'vera@example.com' && u.role === 'viewer')).toBe(true);
   });
 
+  it('валидация формы: email без @, короткий пароль и дата рождения из будущего', async () => {
+    const user = userEvent.setup();
+    renderApp('/register');
+    const form = await screen.findByRole('form', { name: 'Регистрация' });
+    await user.type(within(form).getByLabelText('Как к вам обращаться'), 'Вера');
+    await user.type(within(form).getByLabelText('Email'), 'vera.example.com');
+    await user.type(within(form).getByLabelText('Пароль'), 'short1');
+    await user.type(within(form).getByLabelText('Дата рождения (для фильмов 18+)'), '2999-01-01');
+    await user.click(within(form).getByRole('button', { name: 'Создать аккаунт' }));
+    expect(await within(form).findByText('Email должен быть вида name@example.com')).toBeInTheDocument();
+    expect(within(form).getByText('Пароль — не короче 10 символов')).toBeInTheDocument();
+    expect(within(form).getByText('Дата рождения не может быть в будущем')).toBeInTheDocument();
+    expect(within(form).getByLabelText('Email')).toHaveAttribute('aria-invalid', 'true');
+    expect(db.users.some((u) => u.email === 'vera.example.com')).toBe(false);
+  });
+
   it('занятый email подсвечивается у поля', async () => {
     const user = userEvent.setup();
     renderApp('/register');

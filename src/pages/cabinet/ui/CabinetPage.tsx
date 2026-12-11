@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { selectUser } from '@/entities/session';
 import { DeviceList } from '@/widgets/device-list';
@@ -5,23 +6,25 @@ import { OrderList } from '@/widgets/order-list';
 import { PurchaseList } from '@/widgets/purchase-list';
 import { SubscriptionPanel } from '@/widgets/subscription-panel';
 import { WatchHistory } from '@/widgets/watch-history';
+import { errorText, useDevicesQuery, useHistoryInfiniteQuery, useWalletQuery } from '@/shared/api';
 import { RoutePath } from '@/shared/constants';
 import { formatDate } from '@/shared/lib/format';
-import { usePageModel } from '@/shared/lib/hooks';
-import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
+import { useAppSelector } from '@/shared/lib/redux';
 import { Alert, Spinner, Stat, Tabs } from '@/shared/ui';
-import * as m from '../model';
 
-/** Кабинет зрителя: сводка и вкладки, каждая вкладка — свой виджет. */
+type Tab = 'subscription' | 'purchases' | 'orders' | 'history' | 'devices';
+
+/**
+ * Кабинет зрителя: сводка и вкладки, каждая вкладка — свой виджет.
+ * Кошелёк, история (keyset-пагинация) и устройства — запросы RTK Query;
+ * после автопродления, оплаты или завершения сеанса они перечитаются сами по тегам.
+ */
 export default function CabinetPage() {
-  const dispatch = useAppDispatch();
-  usePageModel(m.cabinetOpened, m.cabinetClosed);
   const user = useAppSelector(selectUser);
-  const c = useAppSelector(m.selectCabinet);
-  const { tab, history, historyNext: next, actionError, renewPending } = c;
-  const wallet = c.wallet.data;
-  const walletError = c.wallet.error;
-  const setTab = (t: m.Tab) => dispatch(m.tabChanged(t));
+  const [tab, setTab] = useState<Tab>('subscription');
+  const { data: wallet, error: walletError } = useWalletQuery();
+  const { data: devices } = useDevicesQuery();
+  const history = useHistoryInfiniteQuery();
   const sub = wallet?.subscription ?? null;
 
   return (
@@ -36,7 +39,7 @@ export default function CabinetPage() {
         </Link>
       </div>
 
-      {walletError && <Alert>{walletError}</Alert>}
+      {walletError && <Alert>{errorText(walletError)}</Alert>}
       {wallet && (
         <div className="stats">
           <Stat label="Подписка" value={sub ? `до ${formatDate(sub.current_period_end)}` : 'нет'} />
@@ -56,24 +59,23 @@ export default function CabinetPage() {
           { value: 'devices', label: 'Устройства' },
         ]}
       />
-      {actionError && <Alert>{actionError}</Alert>}
 
       {!wallet ? (
         <Spinner />
       ) : tab === 'subscription' ? (
-        <SubscriptionPanel sub={sub} renewPending={renewPending} />
+        <SubscriptionPanel sub={sub} />
       ) : tab === 'purchases' ? (
         <PurchaseList items={wallet.purchases} />
       ) : tab === 'orders' ? (
         <OrderList items={wallet.orders} />
       ) : tab === 'history' ? (
         <WatchHistory
-          items={history}
-          hasMore={Boolean(next.before)}
-          onMore={() => void dispatch(m.historyMore())}
+          items={history.data?.pages.flatMap((p) => p.items) ?? []}
+          hasMore={history.hasNextPage}
+          onMore={() => void history.fetchNextPage()}
         />
       ) : (
-        <DeviceList items={c.devices.data?.items ?? []} />
+        <DeviceList items={devices ?? []} />
       )}
     </div>
   );

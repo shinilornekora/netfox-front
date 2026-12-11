@@ -35,7 +35,7 @@ describe('администратор: каталог и продажи', () => {
     expect(await screen.findByRole('link', { name: 'Вампиры' })).toBeInTheDocument();
   });
 
-  it('ошибки формы приходят с сервера и стоят у полей', async () => {
+  it('неверный год не уходит на сервер: ошибка стоит у поля', async () => {
     const user = userEvent.setup();
     renderApp('/admin/titles/new', { as: 'admin' });
     const form = await screen.findByRole('form', { name: 'Карточка тайтла' });
@@ -45,7 +45,7 @@ describe('администратор: каталог и продажи', () => {
     await user.click(within(form).getByRole('button', { name: 'Создать черновик' }));
     expect(await within(form).findByText('Год — от 1895 до ближайших лет')).toBeInTheDocument();
     expect(within(form).getByLabelText('Год')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('Проверьте данные формы: Год — от 1895 до ближайших лет')).toBeInTheDocument();
+    expect(db.titles.some((t) => t.name === 'Из будущего')).toBe(false);
   });
 
   it('публикация без описания и серий: сервер объясняет, чего не хватает', async () => {

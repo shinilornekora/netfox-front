@@ -1,6 +1,7 @@
 // Неоморфный UI-кит: тонкие обёртки над нативными элементами,
 // чтобы тесты могли находить их по ролям и подписям.
 import {
+  forwardRef,
   useId,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -41,12 +42,40 @@ interface FieldProps {
   error?: string;
 }
 
-export function TextField({ label, error, ...rest }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
+// Поля ввода пробрасывают ref до нативного элемента (forwardRef):
+// react-hook-form через register() навешивает ref, чтобы читать значение и ставить фокус на ошибку.
+export const TextField = forwardRef<HTMLInputElement, FieldProps & InputHTMLAttributes<HTMLInputElement>>(
+  function TextField({ label, error, ...rest }, ref) {
+    const id = useId();
+    return (
+      <div className="field">
+        <label htmlFor={id}>{label}</label>
+        <input ref={ref} id={id} className="neu-input" aria-invalid={Boolean(error) || undefined} {...rest} />
+        {error && (
+          <em className="error" role="alert">
+            {error}
+          </em>
+        )}
+      </div>
+    );
+  },
+);
+
+export const TextArea = forwardRef<
+  HTMLTextAreaElement,
+  FieldProps & TextareaHTMLAttributes<HTMLTextAreaElement>
+>(function TextArea({ label, error, ...rest }, ref) {
   const id = useId();
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} className="neu-input" aria-invalid={Boolean(error) || undefined} {...rest} />
+      <textarea
+        ref={ref}
+        id={id}
+        className="neu-input"
+        aria-invalid={Boolean(error) || undefined}
+        {...rest}
+      />
       {error && (
         <em className="error" role="alert">
           {error}
@@ -54,46 +83,31 @@ export function TextField({ label, error, ...rest }: FieldProps & InputHTMLAttri
       )}
     </div>
   );
-}
+});
 
-export function TextArea({
-  label,
-  error,
-  ...rest
-}: FieldProps & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export const Select = forwardRef<
+  HTMLSelectElement,
+  FieldProps & SelectHTMLAttributes<HTMLSelectElement> & { options: { value: string; label: string }[] }
+>(function Select({ label, options, error, ...rest }, ref) {
   const id = useId();
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      <textarea id={id} className="neu-input" aria-invalid={Boolean(error) || undefined} {...rest} />
-      {error && (
-        <em className="error" role="alert">
-          {error}
-        </em>
-      )}
-    </div>
-  );
-}
-
-export function Select({
-  label,
-  options,
-  ...rest
-}: FieldProps & SelectHTMLAttributes<HTMLSelectElement> & { options: { value: string; label: string }[] }) {
-  const id = useId();
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <select id={id} className="neu-input" {...rest}>
+      <select ref={ref} id={id} className="neu-input" aria-invalid={Boolean(error) || undefined} {...rest}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
       </select>
+      {error && (
+        <em className="error" role="alert">
+          {error}
+        </em>
+      )}
     </div>
   );
-}
+});
 
 export function Badge({
   tone = 'info',

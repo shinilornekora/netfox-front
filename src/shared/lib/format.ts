@@ -1,5 +1,4 @@
 import type { Kind, OrderStatus, Role, TitleStatus } from '@/shared/api/types';
-import { ApiError } from '@/shared/api/client';
 
 const rub = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 });
 
@@ -100,14 +99,4 @@ export function formatCard(raw: string): string {
     .replace(/\D/g, '')
     .slice(0, 19)
     .replace(/(\d{4})(?=\d)/g, '$1 ');
-}
-
-export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return e.message;
-  if (e instanceof Error) return e.message;
-  return 'Неизвестная ошибка';
-}
-
-export function errorFields(e: unknown): Record<string, string> {
-  return e instanceof ApiError ? e.fields : {};
 }

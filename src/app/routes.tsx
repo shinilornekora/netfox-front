@@ -1,11 +1,8 @@
 // Маршруты приложения: объект-конфиг для createBrowserRouter (data router).
 // В тестах тот же массив отдаётся в createMemoryRouter.
 // Сами пути (RoutePath) лежат в shared/constants — ими пользуются и меню, и ссылки.
-import { useEffect } from 'react';
 import type { RouteObject } from 'react-router-dom';
-import { restoreSession, sessionLost } from '@/entities/session';
-import { useAppDispatch } from '@/shared/lib/redux';
-import { onUnauthorized } from '@/shared/api/client';
+import { useSessionQuery } from '@/shared/api';
 import { RoutePath } from '@/shared/constants';
 // Каждая страница — отдельный чанк (React.lazy в index.ts страницы): админку зритель не скачивает.
 import { AdminTitlesPage } from '@/pages/admin-titles';
@@ -24,14 +21,13 @@ import { WatchlistPage } from '@/pages/watchlist';
 import { GuestOnly, RequireAuth, RequireRole } from './guards';
 import { Layout } from './Layout';
 
-/** Корневой элемент: восстанавливает сессию и рисует общий layout. */
+/**
+ * Корневой элемент: восстанавливает сессию по cookie (GET /auth/session через RTK Query)
+ * и рисует общий layout. Если сессию потом отзовут (другое устройство, смена пароля),
+ * стор узнает об этом по 401 — см. sessionExpired в shared/api.
+ */
 export function Root() {
-  const dispatch = useAppDispatch();
-  useEffect(() => {
-    void dispatch(restoreSession());
-    // Сессию отозвали (другое устройство, смена пароля) — стор узнаёт по 401.
-    return onUnauthorized(() => dispatch(sessionLost()));
-  }, [dispatch]);
+  useSessionQuery();
   return <Layout />;
 }
 

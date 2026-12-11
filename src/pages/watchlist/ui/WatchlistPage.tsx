@@ -1,20 +1,18 @@
 import { TitleCard } from '@/entities/title';
 import { WatchlistRemoveButton } from '@/features/watchlist-toggle';
-import { useAppSelector } from '@/shared/lib/redux';
+import { errorText, useWatchlistQuery } from '@/shared/api';
 import { Alert, Empty, Spinner } from '@/shared/ui';
-import { usePageModel } from '@/shared/lib/hooks';
-import * as m from '../model';
 
+/** «Смотреть позже»: список; «Убрать» убирает карточку сразу (оптимистичное обновление кэша). */
 export default function WatchlistPage() {
-  usePageModel(m.watchlistOpened);
-  const { items, pending, error } = useAppSelector(m.selectWatchlist);
+  const { data: items, isLoading, error } = useWatchlistQuery();
   return (
     <div className="page stack">
       <h1>Смотреть позже</h1>
-      {error && <Alert>{error}</Alert>}
-      {pending && items.length === 0 ? (
+      {error && <Alert>{errorText(error)}</Alert>}
+      {isLoading ? (
         <Spinner />
-      ) : items.length === 0 ? (
+      ) : !items || items.length === 0 ? (
         <Empty>Список пуст — добавляйте фильмы звёздочкой на странице фильма</Empty>
       ) : (
         <div className="poster-grid">

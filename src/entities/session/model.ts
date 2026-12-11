@@ -1,10 +1,9 @@
-// Сессия зрителя на Redux Toolkit. Сама сессия — HttpOnly-cookie plenka_sid,
-// JS её не видит; здесь только статус и профиль. При старте приложения
-// GET /auth/session отвечает 200 и для гостя ({user: null}) — гость не ошибка.
-import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
-import { api, type RegisterIn } from '@/shared/api/endpoints';
+// Сессия зрителя. Сама сессия — HttpOnly-cookie plenka_sid, JS её не видит;
+// здесь только статус и профиль. Запросы (вход, регистрация, выход, профиль)
+// — эндпоинты RTK Query в shared/api; слайс слушает их результаты матчерами.
+import { createSlice, isAnyOf, type PayloadAction } from '@reduxjs/toolkit';
+import { identityApi, sessionExpired } from '@/shared/api';
 import type { Role, User } from '@/shared/api/types';
-import { createApiThunk } from '@/shared/lib/request';
 import type { RootState } from '@/shared/lib/redux';
 
 export type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
@@ -16,49 +15,44 @@ export interface SessionState {
 
 const initialState: SessionState = { status: 'unknown', user: null };
 
-/** Старт приложения: восстановить сессию по cookie. */
-export const restoreSession = createApiThunk('session/restore', () => api.session());
-export const login = createApiThunk('session/login', (b: { email: string; password: string }) =>
-  api.login(b),
-);
-export const register = createApiThunk('session/register', (b: RegisterIn) => api.register(b));
-export const logout = createAsyncThunk('session/logout', async () => {
-  try {
-    await api.logout();
-  } catch {
-    /* локально выходим в любом случае */
-  }
-});
-
-const received = (s: SessionState, user: User) => {
+const received = (s: SessionState, a: PayloadAction<User>) => {
   s.status = 'authenticated';
-  s.user = user;
+  s.user = a.payload;
 };
 const lost = (s: SessionState) => {
   s.status = 'anonymous';
   s.user = null;
 };
 
+const { session, login, register, logout, updateMe, revokeDevice } = identityApi.endpoints;
+
 export const sessionSlice = createSlice({
   name: 'session',
   initialState,
-  reducers: {
-    /** 401 на запросе, отзыв текущего устройства и т. п. */
-    sessionLost: lost,
-    userUpdated(s, a: PayloadAction<User>) {
-      s.user = a.payload;
-    },
-  },
+  reducers: {},
   extraReducers: (b) =>
     b
-      .addCase(restoreSession.fulfilled, (s, a) => (a.payload ? received(s, a.payload) : lost(s)))
-      .addCase(restoreSession.rejected, lost)
-      .addCase(login.fulfilled, (s, a) => received(s, a.payload))
-      .addCase(register.fulfilled, (s, a) => received(s, a.payload))
-      .addCase(logout.fulfilled, lost),
+      // 401 на запросе, которому нужна сессия: истекла или отозвана с другого устройства.
+      .addCase(sessionExpired, lost)
+      // Старт приложения: сессия восстановлена по cookie (или гость — user: null).
+      .addMatcher(session.matchFulfilled, (s, a) => {
+        if (a.payload) {
+          s.status = 'authenticated';
+          s.user = a.payload;
+        } else lost(s);
+      })
+      .addMatcher(session.matchRejected, (s, a) => {
+        // condition — запрос не пошёл, потому что такой уже в полёте; это не ошибка.
+        if (!a.meta.condition) lost(s);
+      })
+      .addMatcher(isAnyOf(login.matchFulfilled, register.matchFulfilled, updateMe.matchFulfilled), received)
+      // Выходим локально в любом случае — даже если сервер не ответил.
+      .addMatcher(isAnyOf(logout.matchFulfilled, logout.matchRejected), lost)
+      // Завершили сеанс этого браузера — это выход.
+      .addMatcher(revokeDevice.matchFulfilled, (s, a) => {
+        if (a.meta.arg.originalArgs.current) lost(s);
+      }),
 });
-
-export const { sessionLost, userUpdated } = sessionSlice.actions;
 
 export const selectStatus = (s: RootState) => s.session.status;
 export const selectUser = (s: RootState) => s.session.user;

@@ -1,7 +1,6 @@
 import { lazy } from 'react';
 
-// Публичный API страницы: сам компонент (отдельный чанк) и то, что нужно app-слою.
+// Публичный API страницы: сам компонент (отдельный чанк).
 export const WatchlistPage = lazy(
   () => import(/* webpackChunkName: "page-watchlist" */ './ui/WatchlistPage'),
 );
-export { watchlistSlice } from './model';

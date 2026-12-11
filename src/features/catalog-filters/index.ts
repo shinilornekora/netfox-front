@@ -1,4 +1,12 @@
 // Публичный API фичи «Фильтры витрины».
 export { CatalogFilters } from './ui/CatalogFilters';
-export { catalogFiltersSlice, filterChanged, filtersCleared, initialFilters, selectFilters } from './model';
-export type { Filters } from './model';
+export {
+  catalogFiltersSlice,
+  filterChanged,
+  filtersApplied,
+  filtersCleared,
+  initialFilters,
+  selectAppliedFilters,
+  selectFilters,
+} from './model';
+export type { Filters, CatalogFiltersState } from './model';

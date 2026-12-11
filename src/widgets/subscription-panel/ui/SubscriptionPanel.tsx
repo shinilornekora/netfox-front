@@ -6,13 +6,7 @@ import { formatDate } from '@/shared/lib/format';
 import { Card, Empty } from '@/shared/ui';
 
 /** Текущая подписка и автопродление (фича subscription-autorenew). */
-export function SubscriptionPanel({
-  sub,
-  renewPending,
-}: {
-  sub: Subscription | null;
-  renewPending: boolean;
-}) {
+export function SubscriptionPanel({ sub }: { sub: Subscription | null }) {
   if (!sub)
     return (
       <Empty>
@@ -29,7 +23,7 @@ export function SubscriptionPanel({
           : 'Продлится автоматически.'}
       </p>
       <div className="row">
-        <AutoRenewButton cancelAtPeriodEnd={sub.cancel_at_period_end} pending={renewPending} />
+        <AutoRenewButton cancelAtPeriodEnd={sub.cancel_at_period_end} />
       </div>
     </Card>
   );

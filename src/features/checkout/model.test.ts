@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { makeStore } from '@/app/store';
+import { billingApi } from '@/shared/api';
 import { db, signIn } from '@/test/gateway';
 import { cardNumbers } from '@/test/fixtures';
 import * as m from './model';
@@ -15,8 +16,7 @@ async function pay(card: string) {
   signIn('u-anna');
   const store = makeStore();
   store.dispatch(m.opened(buyNosferatu));
-  store.dispatch(m.cardChanged(card));
-  await store.dispatch(m.submitted());
+  await store.dispatch(m.submitted(card));
   return store;
 }
 
@@ -40,8 +40,7 @@ describe('оплата', () => {
     const firstKey = checkout(store).key;
     store.dispatch(m.retried());
     expect(checkout(store).key).not.toBe(firstKey);
-    store.dispatch(m.cardChanged(cardNumbers.ok));
-    await store.dispatch(m.submitted());
+    await store.dispatch(m.submitted(cardNumbers.ok));
     expect(checkout(store).phase).toBe('done');
     expect(db.orders.filter((o) => o.title_id === 't-nosferatu')).toHaveLength(2);
   });
@@ -55,10 +54,13 @@ describe('оплата', () => {
   it('повтор с тем же ключом не создаёт второй заказ', async () => {
     const store = await pay(cardNumbers.ok);
     const before = db.orders.length;
-    await m.checkoutRequest({
-      key: checkout(store).key,
-      body: { kind: 'purchase', title_id: 't-nosferatu', card_number: cardNumbers.ok },
-    });
+    const again = await store.dispatch(
+      billingApi.endpoints.checkout.initiate({
+        key: checkout(store).key,
+        body: { kind: 'purchase', title_id: 't-nosferatu', card_number: cardNumbers.ok },
+      }),
+    );
+    expect(again.data?.status).toBe(200);
     expect(db.orders).toHaveLength(before);
   });
 
@@ -68,8 +70,7 @@ describe('оплата', () => {
     store.dispatch(
       m.opened({ kind: 'purchase', title_id: 't-general', label: 'Генерал', amount_kopecks: 9900 }),
     );
-    store.dispatch(m.cardChanged(cardNumbers.ok));
-    await store.dispatch(m.submitted());
+    await store.dispatch(m.submitted(cardNumbers.ok));
     expect(checkout(store).phase).toBe('form');
     expect(checkout(store).error).toBe('Фильм уже куплен — он есть в разделе «Покупки»');
   });
@@ -77,7 +78,7 @@ describe('оплата', () => {
   it('пока окно открыто, ключ не меняется — двойной клик не создаёт второй заказ', async () => {
     const store = await pay(cardNumbers.ok);
     const key = checkout(store).key;
-    await store.dispatch(m.submitted()); // фаза уже «done» — повторной оплаты нет
+    await store.dispatch(m.submitted(cardNumbers.ok)); // фаза уже «done» — повторной оплаты нет
     expect(checkout(store).key).toBe(key);
     expect(db.orders.filter((o) => o.title_id === 't-nosferatu')).toHaveLength(1);
   });
