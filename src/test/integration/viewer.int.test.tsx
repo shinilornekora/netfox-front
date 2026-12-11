@@ -180,7 +180,13 @@ describe('зритель: от витрины до просмотра', () => {
     const form = await screen.findByRole('form', { name: 'Смена пароля' });
     await user.type(within(form).getByLabelText('Текущий пароль'), 'wrong-one');
     await user.type(within(form).getByLabelText('Новый пароль'), 'new-password-2026');
+    await user.type(within(form).getByLabelText('Повторите новый пароль'), 'new-password-2025');
     await user.click(within(form).getByRole('button', { name: 'Сменить пароль' }));
+    expect(await within(form).findByText('Пароли не совпадают')).toBeInTheDocument();
+    await user.clear(within(form).getByLabelText('Повторите новый пароль'));
+    await user.type(within(form).getByLabelText('Повторите новый пароль'), 'new-password-2026');
+    await user.click(within(form).getByRole('button', { name: 'Сменить пароль' }));
+    // Ошибка поля с сервера стоит у своего поля.
     expect(await within(form).findByText('Текущий пароль неверен')).toBeInTheDocument();
     await user.clear(within(form).getByLabelText('Текущий пароль'));
     await user.type(within(form).getByLabelText('Текущий пароль'), 'password123');

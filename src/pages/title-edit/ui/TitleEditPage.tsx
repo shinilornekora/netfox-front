@@ -1,49 +1,89 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { skipToken } from '@reduxjs/toolkit/query';
+import { useEffect, useState } from 'react';
+import { Controller, useForm } from 'react-hook-form';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { Kind, TitleFields } from '@/shared/api/types';
-import { AGE_RATINGS, GENRES } from '@/shared/lib/genres';
 import { Poster } from '@/entities/title';
 import { EpisodeEditor } from '@/features/episode-editor';
 import { ModerationBar } from '@/features/title-moderation';
-import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
-import { Alert, Button, Card, Select, Spinner, TextArea, TextField } from '@/shared/ui';
-import { usePageModel } from '@/shared/lib/hooks';
-import * as m from '../model';
+import {
+  errorText,
+  isApiError,
+  useCreateTitleMutation,
+  useEditTitleMutation,
+  useTitleQuery,
+} from '@/shared/api';
 import { RoutePath, pathTo, type IdParams } from '@/shared/constants';
+import { MIN_YEAR, maxYear } from '@/shared/lib/form';
+import { AGE_RATINGS, GENRES } from '@/shared/lib/genres';
+import { Alert, Button, Card, Select, Spinner, TextArea, TextField } from '@/shared/ui';
+import { SERVER_FIELDS, emptyForm, fieldsOf, formOf, type TitleFormValues } from '../lib/titleForm';
 
-/** Редактор тайтла: карточка (форма страницы), модерация и серии (фичи). */
+const num = (min: number, max: number, message: string) => ({
+  valueAsNumber: true as const,
+  validate: (v: number) => (Number.isFinite(v) && v >= min && v <= max) || message,
+});
+
+/**
+ * Редактор тайтла (админ): карточка — форма страницы на react-hook-form,
+ * модерация и серии — фичи. Каждое изменение несёт revision: если тайтл успели
+ * поправить в другой вкладке, сервер ответит 409 и ничего не затрёт.
+ */
 export default function TitleEditPage() {
   const { id = null } = useParams<IdParams>();
-  const dispatch = useAppDispatch();
-  usePageModel(m.editOpened, m.editClosed, id);
   const navigate = useNavigate();
-  const { title, loadError, error, fields, notice } = useAppSelector(m.selectTitleEdit);
-  // .unwrap(): промис отклоняется при ошибке API, как у эффекта — для then/catch в обработчиках.
-  const create = (b: TitleFields) => dispatch(m.createTitle(b)).unwrap();
-  const save = (b: Parameters<typeof m.saveTitle>[0]) => dispatch(m.saveTitle(b)).unwrap();
-  const [form, setForm] = useState<TitleFields>(m.emptyFields);
+  const { data: title, error: loadError } = useTitleQuery(id ?? skipToken);
+  const [createTitle, creating] = useCreateTitleMutation();
+  const [editTitle, saving] = useEditTitleMutation();
+  const [error, setErrorText] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
+  const {
+    register,
+    handleSubmit,
+    control,
+    reset,
+    setError,
+    watch,
+    formState: { errors },
+  } = useForm<TitleFormValues>({ defaultValues: emptyForm() });
+
+  // Тайтл загружен или перечитан (новая ревизия) — форма показывает его.
   useEffect(() => {
-    if (title && title.id === id) setForm(m.fieldsOf(title));
-    if (!id) setForm(m.emptyFields);
-  }, [title, id]);
+    if (title && title.id === id) reset(formOf(title));
+    if (!id) reset(emptyForm());
+  }, [title, id, reset]);
 
-  if (loadError) return <Alert>{loadError}</Alert>;
+  const startAction = () => {
+    setErrorText(null);
+    setNotice(null);
+  };
+  /** Ошибка любого действия: общий текст сверху, ошибки полей — у полей формы. */
+  const onError = (e: unknown) => {
+    setErrorText(errorText(e));
+    if (!isApiError(e)) return;
+    for (const [key, message] of Object.entries(e.fields)) {
+      const field = SERVER_FIELDS[key];
+      if (field) setError(field, { type: 'server', message });
+    }
+  };
+
+  if (loadError) return <Alert>{errorText(loadError)}</Alert>;
   if (id && (!title || title.id !== id)) return <Spinner />;
 
-  const set = <K extends keyof TitleFields>(k: K, v: TitleFields[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const toggleGenre = (g: string) =>
-    set('genres', form.genres.includes(g) ? form.genres.filter((x) => x !== g) : [...form.genres, g]);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const body: TitleFields = { ...form, price_kopecks: form.kind === 'series' ? 0 : form.price_kopecks };
+  const kind = watch('kind');
+  const onSubmit = (v: TitleFormValues) => {
+    startAction();
+    const body = fieldsOf(v, title?.media ?? '');
     if (!title || !id) {
-      create(body)
+      createTitle(body)
+        .unwrap()
         .then((t) => navigate(pathTo.titleEdit(t.id), { replace: true }))
-        .catch(() => undefined);
+        .catch(onError);
     } else {
-      save({ ...body, id: title.id, revision: title.revision }).catch(() => undefined);
+      editTitle({ ...body, id: title.id, revision: title.revision })
+        .unwrap()
+        .then(() => setNotice('Сохранено'))
+        .catch(onError);
     }
   };
 
@@ -58,18 +98,38 @@ export default function TitleEditPage() {
       {notice && <Alert tone="success">{notice}</Alert>}
       {error && <Alert>{error}</Alert>}
 
-      {title && id && <ModerationBar title={title} onDeleted={() => navigate(RoutePath.adminTitles)} />}
+      {title && id && (
+        <ModerationBar
+          title={title}
+          onDeleted={() => navigate(RoutePath.adminTitles)}
+          onNotice={(text) => {
+            startAction();
+            setNotice(text);
+          }}
+          onError={(e) => {
+            setNotice(null);
+            onError(e);
+          }}
+        />
+      )}
 
       <Card>
-        <form className="stack" onSubmit={submit} aria-label="Карточка тайтла">
+        <form className="stack" onSubmit={handleSubmit(onSubmit)} aria-label="Карточка тайтла" noValidate>
           <div className="title-hero">
-            <Poster title={{ ...form, poster_url: title?.poster_url }} big />
+            <Poster
+              title={{
+                name: watch('name'),
+                age_rating: watch('age_rating'),
+                poster_hue: watch('poster_hue'),
+                poster_url: title?.poster_url,
+              }}
+              big
+            />
             <div className="form-grid" style={{ flex: 1 }}>
               <Select
                 label="Тип"
-                value={form.kind}
                 disabled={Boolean(id)}
-                onChange={(e) => set('kind', e.target.value as Kind)}
+                {...register('kind')}
                 options={[
                   { value: 'film', label: 'Фильм' },
                   { value: 'series', label: 'Сериал' },
@@ -77,47 +137,45 @@ export default function TitleEditPage() {
               />
               <TextField
                 label="Название"
-                required
-                value={form.name}
-                onChange={(e) => set('name', e.target.value)}
-                error={fields.name}
+                {...register('name', {
+                  validate: (v) => v.trim().length > 0 || 'Укажите название',
+                  maxLength: { value: 200, message: 'Название — до 200 символов' },
+                })}
+                error={errors.name?.message}
               />
-              <TextField
-                label="Оригинальное название"
-                value={form.original_name}
-                onChange={(e) => set('original_name', e.target.value)}
-              />
+              <TextField label="Оригинальное название" {...register('original_name')} />
               <TextField
                 label="Год"
                 type="number"
-                value={form.year}
-                onChange={(e) => set('year', Number(e.target.value))}
-                error={fields.year}
+                {...register('year', num(MIN_YEAR, maxYear(), 'Год — от 1895 до ближайших лет'))}
+                error={errors.year?.message}
               />
               <Select
                 label="Возраст"
-                value={String(form.age_rating)}
-                onChange={(e) => set('age_rating', Number(e.target.value))}
+                {...register('age_rating', { valueAsNumber: true })}
                 options={AGE_RATINGS.map((a) => ({ value: String(a), label: `${a}+` }))}
+                error={errors.age_rating?.message}
               />
-              {form.kind === 'film' && (
+              {kind === 'film' && (
                 <TextField
                   label="Длительность, мин"
                   type="number"
                   min={1}
-                  value={Math.round(form.duration_sec / 60)}
-                  onChange={(e) => set('duration_sec', Number(e.target.value) * 60)}
-                  error={fields.duration_sec}
+                  {...register('minutes', num(1, 360, 'Длительность — от 1 минуты до 6 часов'))}
+                  error={errors.minutes?.message}
                 />
               )}
-              {form.kind === 'film' && (
+              {kind === 'film' && (
                 <TextField
                   label="Цена покупки, ₽ (0 — не продаётся)"
                   type="number"
                   min={0}
-                  value={form.price_kopecks / 100}
-                  onChange={(e) => set('price_kopecks', Math.round(Number(e.target.value) * 100))}
-                  error={fields.price_kopecks}
+                  {...register('price_rub', {
+                    valueAsNumber: true,
+                    validate: (v) =>
+                      v === 0 || (v >= 49 && v <= 100_000) || 'Цена — 0 или от 49 до 100 000 ₽',
+                  })}
+                  error={errors.price_rub?.message}
                 />
               )}
               <TextField
@@ -125,15 +183,11 @@ export default function TitleEditPage() {
                 type="number"
                 min={0}
                 max={359}
-                value={form.poster_hue}
-                onChange={(e) => set('poster_hue', Number(e.target.value))}
+                {...register('poster_hue', num(0, 359, 'Цвет — от 0 до 359'))}
+                error={errors.poster_hue?.message}
               />
               <label className="row" style={{ alignSelf: 'end' }}>
-                <input
-                  type="checkbox"
-                  checked={form.in_subscription}
-                  onChange={(e) => set('in_subscription', e.target.checked)}
-                />
+                <input type="checkbox" {...register('in_subscription')} />
                 Входит в подписку
               </label>
             </div>
@@ -141,32 +195,57 @@ export default function TitleEditPage() {
           <TextArea
             label="Описание"
             rows={4}
-            value={form.description}
-            onChange={(e) => set('description', e.target.value)}
-            error={fields.description}
+            {...register('description', {
+              maxLength: { value: 2000, message: 'Описание — до 2000 символов' },
+            })}
+            error={errors.description?.message}
           />
-          <fieldset className="neu-inset" style={{ border: 0 }}>
-            <legend className="muted" style={{ fontWeight: 700 }}>
-              Жанры
-            </legend>
-            <div className="chips">
-              {GENRES.map((g) => (
-                <Button key={g} small aria-pressed={form.genres.includes(g)} onClick={() => toggleGenre(g)}>
-                  {g}
-                </Button>
-              ))}
-            </div>
-            {fields.genres && <em className="error">{fields.genres}</em>}
-          </fieldset>
+          <Controller
+            name="genres"
+            control={control}
+            rules={{ validate: (g) => g.length <= 4 || 'Не больше 4 жанров' }}
+            render={({ field, fieldState }) => (
+              <fieldset className="neu-inset" style={{ border: 0 }}>
+                <legend className="muted" style={{ fontWeight: 700 }}>
+                  Жанры
+                </legend>
+                <div className="chips">
+                  {GENRES.map((g) => (
+                    <Button
+                      key={g}
+                      small
+                      aria-pressed={field.value.includes(g)}
+                      onClick={() =>
+                        field.onChange(
+                          field.value.includes(g) ? field.value.filter((x) => x !== g) : [...field.value, g],
+                        )
+                      }
+                    >
+                      {g}
+                    </Button>
+                  ))}
+                </div>
+                {fieldState.error && <em className="error">{fieldState.error.message}</em>}
+              </fieldset>
+            )}
+          />
           <div className="row">
-            <Button type="submit" variant="primary">
+            <Button type="submit" variant="primary" disabled={creating.isLoading || saving.isLoading}>
               {id ? 'Сохранить' : 'Создать черновик'}
             </Button>
           </div>
         </form>
       </Card>
 
-      {title && id && title.kind === 'series' && <EpisodeEditor title={title} fields={fields} />}
+      {title && id && title.kind === 'series' && (
+        <EpisodeEditor
+          title={title}
+          onError={(e) => {
+            setNotice(null);
+            setErrorText(errorText(e));
+          }}
+        />
+      )}
     </div>
   );
 }

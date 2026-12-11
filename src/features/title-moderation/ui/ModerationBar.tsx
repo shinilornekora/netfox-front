@@ -1,21 +1,34 @@
 import { useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
+import { useDeleteTitleMutation, usePublishTitleMutation, useWithdrawTitleMutation } from '@/shared/api';
 import type { Title } from '@/shared/api/types';
-import { titleStatusLabel } from '@/shared/lib/format';
-import { useAppDispatch } from '@/shared/lib/redux';
 import { pathTo } from '@/shared/constants';
+import { titleStatusLabel } from '@/shared/lib/format';
 import { Badge, Button, Card, Modal, TextArea } from '@/shared/ui';
-import { deleteTitle, publishTitle, withdrawTitle } from '../model';
 
-/** Статус тайтла и действия модерации. onDeleted — куда уйти после удаления черновика. */
-export function ModerationBar({ title, onDeleted }: { title: Title; onDeleted: () => void }) {
-  const dispatch = useAppDispatch();
-  // .unwrap(): промис отклоняется при ошибке API — для then/catch в обработчиках.
-  const publish = () => dispatch(publishTitle(title)).unwrap();
-  const withdraw = (reason: string) => dispatch(withdrawTitle({ t: title, reason })).unwrap();
-  const remove = () => dispatch(deleteTitle(title.id)).unwrap();
+/**
+ * Статус тайтла и действия модерации: опубликовать, снять с показа, удалить черновик.
+ * Каждое действие несёт revision: если тайтл поправили в другой вкладке, сервер ответит 409.
+ * Результат и ошибку показывает страница редактора: onNotice / onError.
+ */
+export function ModerationBar({
+  title,
+  onDeleted,
+  onNotice,
+  onError,
+}: {
+  title: Title;
+  onDeleted: () => void;
+  onNotice: (text: string) => void;
+  onError: (e: unknown) => void;
+}) {
+  const [publish] = usePublishTitleMutation();
+  const [withdraw] = useWithdrawTitleMutation();
+  const [remove] = useDeleteTitleMutation();
   const [withdrawing, setWithdrawing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const ref = { id: title.id, revision: title.revision };
 
   return (
     <>
@@ -29,7 +42,15 @@ export function ModerationBar({ title, onDeleted }: { title: Title; onDeleted: (
         </div>
         <div className="row">
           {title.status !== 'published' && (
-            <Button variant="primary" onClick={() => publish().catch(() => undefined)}>
+            <Button
+              variant="primary"
+              onClick={() =>
+                publish(ref)
+                  .unwrap()
+                  .then(() => onNotice('Опубликовано — тайтл появился на витрине'))
+                  .catch(onError)
+              }
+            >
               Опубликовать
             </Button>
           )}
@@ -53,9 +74,13 @@ export function ModerationBar({ title, onDeleted }: { title: Title; onDeleted: (
         <WithdrawDialog
           onClose={() => setWithdrawing(false)}
           onSubmit={(reason) =>
-            withdraw(reason)
-              .then(() => setWithdrawing(false))
-              .catch(() => undefined)
+            withdraw({ ...ref, reason })
+              .unwrap()
+              .then(() => {
+                setWithdrawing(false);
+                onNotice('Снят с показа');
+              })
+              .catch(onError)
           }
         />
       )}
@@ -66,9 +91,13 @@ export function ModerationBar({ title, onDeleted }: { title: Title; onDeleted: (
             <Button
               variant="danger"
               onClick={() =>
-                remove()
-                  .then(() => onDeleted())
-                  .catch(() => setConfirmDelete(false))
+                remove(title.id)
+                  .unwrap()
+                  .then(onDeleted)
+                  .catch((e: unknown) => {
+                    setConfirmDelete(false);
+                    onError(e);
+                  })
               }
             >
               Удалить
@@ -82,20 +111,25 @@ export function ModerationBar({ title, onDeleted }: { title: Title; onDeleted: (
 }
 
 function WithdrawDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r: string) => void }) {
-  const [reason, setReason] = useState('');
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<{ reason: string }>({ defaultValues: { reason: '' } });
   return (
     <Modal title="Снять с показа" onClose={onClose}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit(reason);
-        }}
-      >
+      <form className="stack" onSubmit={handleSubmit((v) => onSubmit(v.reason.trim()))} noValidate>
         <p className="muted">
           Купившие сохранят фильм в «Покупках», но смотреть его не смогут, пока он снят.
         </p>
-        <TextArea label="Причина" required value={reason} onChange={(e) => setReason(e.target.value)} />
+        <TextArea
+          label="Причина"
+          {...register('reason', {
+            required: 'Укажите причину',
+            validate: (v) => v.trim().length >= 3 || 'Причина — от 3 символов',
+          })}
+          error={errors.reason?.message}
+        />
         <div className="row">
           <Button type="submit" variant="danger">
             Снять с показа

@@ -1,27 +1,23 @@
-import { type FormEvent } from 'react';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
-import type { TitleStatus } from '@/shared/api/types';
-import { formatDateTime, formatMoney, kindLabel, titleStatusLabel } from '@/shared/lib/format';
-import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
-import { Alert, Badge, Button, Card, Empty, Select, Spinner, TextField } from '@/shared/ui';
-import { usePageModel } from '@/shared/lib/hooks';
-import * as m from '../model';
+import { errorText, useAdminTitlesInfiniteQuery, type AdminTitleQuery } from '@/shared/api';
 import { RoutePath, pathTo } from '@/shared/constants';
+import { formatDateTime, formatMoney, kindLabel, titleStatusLabel } from '@/shared/lib/format';
+import { Alert, Badge, Button, Card, Empty, Select, Spinner, TextField } from '@/shared/ui';
 
 const tone = { draft: 'info', published: 'ok', withdrawn: 'warn' } as const;
+const initial: AdminTitleQuery = { q: '', status: '' };
 
+/** Админский список тайтлов: фильтр по названию и статусу, по 50 строк, дальше — по next_cursor. */
 export default function AdminTitlesPage() {
-  const dispatch = useAppDispatch();
-  usePageModel(m.adminTitlesOpened);
-  const { filter, list, items, cursor } = useAppSelector(m.selectAdminTitles);
-  const { data, pending, error } = list;
-  const change = (p: Partial<m.AdminFilter>) => dispatch(m.filterChanged(p));
-  const search = () => void dispatch(m.searched());
-  const more = () => void dispatch(m.moreRequested());
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    search();
-  };
+  // applied — аргумент запроса: список перезапрашивается, когда фильтр применён.
+  const [applied, setApplied] = useState<AdminTitleQuery>(initial);
+  const list = useAdminTitlesInfiniteQuery(applied);
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const { register, handleSubmit } = useForm<AdminTitleQuery>({ defaultValues: initial });
+  const search = handleSubmit((v) => setApplied({ q: v.q.trim(), status: v.status }));
+  const status = register('status');
 
   return (
     <div className="page stack">
@@ -32,15 +28,13 @@ export default function AdminTitlesPage() {
         </Link>
       </div>
       <Card>
-        <form className="form-grid" onSubmit={onSubmit} aria-label="Фильтр тайтлов">
-          <TextField label="Название" value={filter.q} onChange={(e) => change({ q: e.target.value })} />
+        <form className="form-grid" onSubmit={search} aria-label="Фильтр тайтлов">
+          <TextField label="Название" {...register('q')} />
           <Select
             label="Статус"
-            value={filter.status}
-            onChange={(e) => {
-              change({ status: e.target.value as TitleStatus | '' });
-              search();
-            }}
+            {...status}
+            // Статус применяется сразу, без кнопки «Найти».
+            onChange={(e) => void status.onChange(e).then(() => search())}
             options={[
               { value: '', label: 'Все' },
               { value: 'draft', label: titleStatusLabel.draft },
@@ -55,8 +49,8 @@ export default function AdminTitlesPage() {
           </div>
         </form>
       </Card>
-      {error && <Alert>{error}</Alert>}
-      {pending && !data ? (
+      {list.error && <Alert>{errorText(list.error)}</Alert>}
+      {list.isLoading ? (
         <Spinner />
       ) : items.length === 0 ? (
         <Empty>Тайтлов не найдено</Empty>
@@ -94,9 +88,11 @@ export default function AdminTitlesPage() {
           </table>
         </div>
       )}
-      {cursor && (
+      {list.hasNextPage && (
         <div className="row" style={{ justifyContent: 'center' }}>
-          <Button onClick={() => more()}>Показать ещё</Button>
+          <Button onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+            Показать ещё
+          </Button>
         </div>
       )}
     </div>

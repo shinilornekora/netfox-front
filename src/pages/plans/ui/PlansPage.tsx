@@ -1,19 +1,18 @@
 import { Link } from 'react-router-dom';
 import { selectRole } from '@/entities/session';
-import { useAppSelector } from '@/shared/lib/redux';
 import { CheckoutButton } from '@/features/checkout';
-import { formatDate, formatMoney, plural } from '@/shared/lib/format';
-import { Alert, Card, Spinner } from '@/shared/ui';
-import { usePageModel } from '@/shared/lib/hooks';
-import * as m from '../model';
+import { errorText, usePlansQuery, useWalletQuery } from '@/shared/api';
 import { RoutePath } from '@/shared/constants';
+import { formatDate, formatMoney, plural } from '@/shared/lib/format';
+import { useAppSelector } from '@/shared/lib/redux';
+import { Alert, Card, Spinner } from '@/shared/ui';
 
+/** Тарифы подписки и (для зрителя) текущая подписка из кошелька. После оплаты кошелёк перечитается сам. */
 export default function PlansPage() {
-  usePageModel(m.plansOpened, m.plansClosed);
-  const plans = useAppSelector(m.selectPlans);
-  const error = useAppSelector(m.selectPlansError);
-  const sub = useAppSelector(m.selectSubscription);
   const role = useAppSelector(selectRole);
+  const { data: plans, error } = usePlansQuery();
+  const { data: wallet } = useWalletQuery(undefined, { skip: role !== 'viewer' });
+  const sub = role === 'viewer' ? (wallet?.subscription ?? null) : null;
 
   return (
     <div className="page stack">
@@ -23,7 +22,7 @@ export default function PlansPage() {
           Все фильмы и сериалы с отметкой «В подписке». Отменить продление можно в кабинете.
         </p>
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && <Alert>{errorText(error)}</Alert>}
       {sub && (
         <Alert tone="success">
           У вас подписка «{sub.plan_name}» до {formatDate(sub.current_period_end)}
@@ -34,7 +33,7 @@ export default function PlansPage() {
         <Spinner />
       ) : (
         <div className="plans">
-          {plans.items.map((p) => {
+          {plans.map((p) => {
             const perMonth = Math.round((p.price_kopecks / p.period_days) * 30);
             return (
               <Card key={p.id} as="article" className="stack">

@@ -1,19 +1,57 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useForm } from 'react-hook-form';
+import { useDeleteEpisodeMutation, useSaveEpisodeMutation } from '@/shared/api';
 import type { Title } from '@/shared/api/types';
+import { applyServerErrors } from '@/shared/lib/form';
 import { formatDuration } from '@/shared/lib/format';
-import { useAppDispatch } from '@/shared/lib/redux';
 import { Button, Card, TextField } from '@/shared/ui';
-import { deleteEpisode, saveEpisode } from '../model';
 
-/** Список серий с удалением и форма новой серии. fields — ошибки полей от сервера. */
-export function EpisodeEditor({ title, fields }: { title: Title; fields: Record<string, string> }) {
-  const dispatch = useAppDispatch();
-  const saveEp = (p: Parameters<typeof saveEpisode>[0]) => dispatch(saveEpisode(p)).unwrap();
-  const deleteEp = (p: Parameters<typeof deleteEpisode>[0]) => dispatch(deleteEpisode(p)).unwrap();
+interface EpisodeValues {
+  season: number;
+  number: number;
+  name: string;
+  minutes: number;
+}
+
+const positive = (what: string) => ({
+  required: `Укажите ${what}`,
+  min: { value: 1, message: `${what[0]!.toUpperCase()}${what.slice(1)} — от 1` },
+  valueAsNumber: true as const,
+});
+
+/**
+ * Список серий с удалением и форма новой серии (админ). Серии меняют список
+ * и ревизию тайтла — тайтл перечитается сам (тег Title). onError — общий текст ошибки для страницы.
+ */
+export function EpisodeEditor({ title, onError }: { title: Title; onError: (e: unknown) => void }) {
+  const [saveEpisode, { isLoading }] = useSaveEpisodeMutation();
+  const [deleteEpisode] = useDeleteEpisodeMutation();
   const eps = title.episodes ?? [];
   const nextNo = (eps.at(-1)?.number ?? 0) + 1;
-  const [ep, setEp] = useState({ season: 1, number: nextNo, name: '', minutes: 45 });
-  useEffect(() => setEp((e) => ({ ...e, number: nextNo, name: '' })), [nextNo]);
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    setError,
+    formState: { errors },
+  } = useForm<EpisodeValues>({ defaultValues: { season: 1, number: nextNo, name: '', minutes: 45 } });
+
+  // Серия добавлена — номер следующей и пустое название.
+  useEffect(() => {
+    setValue('number', nextNo);
+    setValue('name', '');
+  }, [nextNo, setValue]);
+
+  const onSubmit = (v: EpisodeValues) =>
+    saveEpisode({
+      titleId: title.id,
+      ep: { season: v.season, number: v.number, name: v.name.trim(), duration_sec: v.minutes * 60 },
+    })
+      .unwrap()
+      .catch((e: unknown) => {
+        applyServerErrors(e, setError, ['number', 'name']);
+        onError(e);
+      });
 
   return (
     <Card as="section" className="stack">
@@ -32,7 +70,7 @@ export function EpisodeEditor({ title, fields }: { title: Title; fields: Record<
                 small
                 variant="danger"
                 aria-label={`Удалить серию ${e.name}`}
-                onClick={() => deleteEp({ titleId: title.id, id: e.id }).catch(() => undefined)}
+                onClick={() => deleteEpisode({ titleId: title.id, id: e.id }).unwrap().catch(onError)}
               >
                 ✕
               </Button>
@@ -40,48 +78,41 @@ export function EpisodeEditor({ title, fields }: { title: Title; fields: Record<
           ))}
         </ul>
       )}
-      <form
-        className="form-grid"
-        aria-label="Новая серия"
-        onSubmit={(e) => {
-          e.preventDefault();
-          saveEp({
-            titleId: title.id,
-            ep: { season: ep.season, number: ep.number, name: ep.name, duration_sec: ep.minutes * 60 },
-          }).catch(() => undefined);
-        }}
-      >
+      <form className="form-grid" aria-label="Новая серия" onSubmit={handleSubmit(onSubmit)} noValidate>
         <TextField
           label="Сезон"
           type="number"
           min={1}
-          value={ep.season}
-          onChange={(e) => setEp({ ...ep, season: Number(e.target.value) })}
+          {...register('season', positive('сезон'))}
+          error={errors.season?.message}
         />
         <TextField
           label="Номер"
           type="number"
           min={1}
-          value={ep.number}
-          onChange={(e) => setEp({ ...ep, number: Number(e.target.value) })}
-          error={fields.number}
+          {...register('number', positive('номер'))}
+          error={errors.number?.message}
         />
         <TextField
           label="Название серии"
-          required
-          value={ep.name}
-          onChange={(e) => setEp({ ...ep, name: e.target.value })}
-          error={fields.name}
+          {...register('name', {
+            required: 'Укажите название серии',
+            validate: (v) => v.trim().length > 0 || 'Укажите название серии',
+            maxLength: { value: 200, message: 'Название — не длиннее 200 символов' },
+          })}
+          error={errors.name?.message}
         />
         <TextField
           label="Минут"
           type="number"
           min={1}
-          value={ep.minutes}
-          onChange={(e) => setEp({ ...ep, minutes: Number(e.target.value) })}
+          {...register('minutes', positive('длительность'))}
+          error={errors.minutes?.message}
         />
         <div className="row" style={{ alignSelf: 'end' }}>
-          <Button type="submit">Добавить серию</Button>
+          <Button type="submit" disabled={isLoading}>
+            Добавить серию
+          </Button>
         </div>
       </form>
     </Card>

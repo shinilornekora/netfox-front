@@ -1,32 +1,51 @@
 import { useCallback, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { usePageModel, useProgressPing, type PlaybackPoint } from '@/shared/lib/hooks';
-import { formatClock } from '@/shared/lib/format';
-import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
-import { Alert, Card, Spinner } from '@/shared/ui';
-import * as m from '../model';
+import { isApiError, useSaveProgressMutation, useStartQuery } from '@/shared/api';
 import { RoutePath, pathTo, type IdParams } from '@/shared/constants';
+import { formatClock } from '@/shared/lib/format';
+import { useProgressPing, type PlaybackPoint } from '@/shared/lib/hooks';
+import { Alert, Card, Spinner } from '@/shared/ui';
 
+/**
+ * Плеер: старт просмотра (сервер проверяет права и возраст, выдаёт ссылку на поток)
+ * и пинги прогресса раз в 10 с, на паузе, в конце и при уходе со страницы.
+ */
 export default function WatchPage() {
   const { id = '' } = useParams<IdParams>();
   const [params] = useSearchParams();
   const ep = params.get('ep') ?? undefined;
-  const dispatch = useAppDispatch();
-  usePageModel(m.watchOpened, m.watchClosed, { id, ep });
-  const { start, startError: error, pending } = useAppSelector(m.selectWatch);
-  const report = useCallback((p: PlaybackPoint) => void dispatch(m.positionReported(p)), [dispatch]);
+  // Каждый заход на страницу — новый старт просмотра (новая запись истории и токен потока).
+  const { data: start, error, isFetching } = useStartQuery({ id, ep }, { refetchOnMountOrArgChange: true });
+  const [saveProgress] = useSaveProgressMutation();
+  const saved = useRef(-1);
   const video = useRef<HTMLVideoElement>(null);
 
-  // Пинг прогресса, пока видео играет; плюс на паузе, в конце и при уходе со страницы.
-  useProgressPing(video, start, report);
+  const report = useCallback(
+    (p: PlaybackPoint) => {
+      const position = Math.floor(p.position);
+      // Одинаковые пинги не шлём; длительность неизвестна — тоже.
+      if (!start || position === saved.current || p.duration <= 0) return;
+      saved.current = position;
+      void saveProgress({
+        title_id: id,
+        episode_id: start.episode?.id,
+        position_sec: position,
+        duration_sec: Math.floor(p.duration),
+        client_ms: Date.now(),
+      });
+    },
+    [id, start, saveProgress],
+  );
+  useProgressPing(video, start ?? null, report);
 
   if (error) {
+    const e = isApiError(error) ? error : { code: 'unknown', status: 0, message: 'Неизвестная ошибка' };
     return (
       <div className="page" style={{ maxWidth: 560, margin: '0 auto' }}>
         <Card className="stack">
           <h1>Не получается включить</h1>
-          <Alert>{error.message}</Alert>
-          {error.code === 'not_entitled' && (
+          <Alert>{e.message}</Alert>
+          {e.code === 'not_entitled' && (
             <div className="row">
               <Link to={RoutePath.plans} className="neu-btn primary">
                 Выбрать подписку
@@ -36,19 +55,17 @@ export default function WatchPage() {
               </Link>
             </div>
           )}
-          {error.status === 403 && (
+          {e.status === 403 && (
             <Link to={RoutePath.profile} className="neu-btn">
               Указать дату рождения
             </Link>
           )}
-          {error.code !== 'not_entitled' && error.status !== 403 && (
-            <Link to={pathTo.title(id)}>К тайтлу</Link>
-          )}
+          {e.code !== 'not_entitled' && e.status !== 403 && <Link to={pathTo.title(id)}>К тайтлу</Link>}
         </Card>
       </div>
     );
   }
-  if (pending || !start) return <Spinner label="Готовим видео" />;
+  if (isFetching || !start) return <Spinner label="Готовим видео" />;
 
   return (
     <div className="page stack">

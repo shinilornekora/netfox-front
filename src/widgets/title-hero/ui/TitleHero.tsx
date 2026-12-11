@@ -26,14 +26,12 @@ export function TitleHero({
   progress,
   role,
   inWatchlist,
-  watchError,
 }: {
   title: Title;
   offer: Offer | null;
   progress: Progress | null;
   role: Role | null;
   inWatchlist: boolean;
-  watchError: string | null;
 }) {
   const location = useLocation();
   const actions = actionsFor(t, offer);
@@ -116,7 +114,6 @@ export function TitleHero({
               : `Доступно по подписке${offer?.valid_until ? ` до ${formatDate(offer.valid_until)}` : ''}.`}
           </p>
         )}
-        {watchError && <Alert>{watchError}</Alert>}
       </div>
     </Card>
   );

@@ -4,54 +4,43 @@ import { kindLabel } from '@/shared/lib/format';
 import { useDebounce } from '@/shared/lib/hooks';
 import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
 import { Button, Card, Select, TextField } from '@/shared/ui';
-import { filterChanged, initialFilters, selectFilters, type Filters } from '../model';
+import {
+  filterChanged,
+  filtersApplied,
+  filtersCleared,
+  selectAppliedFilters,
+  selectFilters,
+  type Filters,
+} from '../model';
 
 /**
- * Форма поиска по витрине. Что делать с фильтрами, решает страница:
- * onSearch — перезапросить ленту, onReset — сбросить фильтры и перезапросить.
+ * Форма поиска по витрине. Это фильтр, а не ввод данных: каждое изменение
+ * сразу уходит в Redux, а лента перезапрашивается по применённым фильтрам.
  */
-export function CatalogFilters({
-  genres,
-  onSearch,
-  onReset,
-}: {
-  genres: Genre[];
-  onSearch: () => void;
-  onReset: () => void;
-}) {
+export function CatalogFilters({ genres }: { genres: Genre[] }) {
   const dispatch = useAppDispatch();
   const filters = useAppSelector(selectFilters);
+  const applied = useAppSelector(selectAppliedFilters);
   const change = (patch: Partial<Filters>) => dispatch(filterChanged(patch));
-  // Строка, по которой последний раз искали: Enter, кнопка или автопоиск.
-  const searchedQ = useRef(filters.q);
-  const submit = () => {
-    searchedQ.current = filters.q;
-    onSearch();
-  };
-  const reset = () => {
-    searchedQ.current = initialFilters.q;
-    onReset();
-  };
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    submit();
+    dispatch(filtersApplied());
   };
   // Поиск по названию запускается сам, когда пользователь перестал печатать на 400 мс
-  // (useDebounce). Enter и кнопка ищут сразу — тогда автопоиск по той же строке не повторяется.
+  // (useDebounce). Enter и кнопка ищут сразу — тогда автопоиск по той же строке ничего не меняет.
   const debouncedQ = useDebounce(filters.q, 400);
-  const search = useRef(onSearch);
-  search.current = onSearch;
+  // Последняя применённая строка — в ref: эффект зависит только от паузы в наборе.
+  const appliedQ = useRef(applied.q);
+  appliedQ.current = applied.q;
   useEffect(() => {
-    if (debouncedQ === searchedQ.current) return;
-    searchedQ.current = debouncedQ;
-    search.current();
-  }, [debouncedQ]);
+    if (debouncedQ !== appliedQ.current) dispatch(filtersApplied({ q: debouncedQ }));
+  }, [debouncedQ, dispatch]);
 
   // Селекты применяются сразу.
   const pick = (patch: Partial<Filters>) => {
     change(patch);
-    submit();
+    dispatch(filtersApplied(patch));
   };
 
   return (
@@ -104,7 +93,7 @@ export function CatalogFilters({
           <Button type="submit" variant="primary">
             Найти
           </Button>
-          <Button onClick={() => reset()}>Сбросить</Button>
+          <Button onClick={() => dispatch(filtersCleared())}>Сбросить</Button>
         </div>
       </form>
     </Card>

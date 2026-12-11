@@ -1,19 +1,29 @@
+import { useMemo } from 'react';
 import { selectRole } from '@/entities/session';
-import { CatalogFilters } from '@/features/catalog-filters';
+import { CatalogFilters, selectAppliedFilters } from '@/features/catalog-filters';
 import { CatalogFeed } from '@/widgets/catalog-feed';
 import { ContinueWatching } from '@/widgets/continue-watching';
-import { usePageModel } from '@/shared/lib/hooks';
-import { useAppDispatch, useAppSelector } from '@/shared/lib/redux';
-import * as m from '../model';
+import { errorText, useContinueWatchingQuery, useGenresQuery, useTitlesInfiniteQuery } from '@/shared/api';
+import type { Title } from '@/shared/api/types';
+import { useAppSelector } from '@/shared/lib/redux';
 
-/** Витрина: «Продолжить просмотр» (зрителю), фильтры и лента. */
+export const PAGE_SIZE = 12;
+
+/** Тайтл мог сместиться между страницами (опубликовали новый) — без дублей. */
+function unique(pages: { items: Title[] }[] | undefined): Title[] {
+  const seen = new Set<string>();
+  return (pages ?? []).flatMap((p) => p.items).filter((t) => !seen.has(t.id) && Boolean(seen.add(t.id)));
+}
+
+/** Витрина: «Продолжить просмотр» (зрителю), фильтры и лента с догрузкой («Показать ещё»). */
 export default function CatalogPage() {
-  const dispatch = useAppDispatch();
-  usePageModel(m.catalogOpened, m.catalogClosed);
-  const view = useAppSelector(m.selectView);
-  const genres = useAppSelector(m.selectGenres);
-  const cont = useAppSelector(m.selectContinue);
   const role = useAppSelector(selectRole);
+  const filters = useAppSelector(selectAppliedFilters);
+  const feed = useTitlesInfiniteQuery({ ...filters, limit: PAGE_SIZE });
+  const { data: genres } = useGenresQuery();
+  const { data: cont } = useContinueWatchingQuery(undefined, { skip: role !== 'viewer' });
+  const items = useMemo(() => unique(feed.data?.pages), [feed.data]);
+  const withTitles = useMemo(() => (genres ?? []).filter((g) => g.count > 0), [genres]);
 
   return (
     <div className="page stack">
@@ -22,15 +32,20 @@ export default function CatalogPage() {
         <p className="muted">Классика немого кино по подписке или навсегда — в один клик.</p>
       </div>
 
-      {role === 'viewer' && <ContinueWatching items={cont} />}
+      {role === 'viewer' && <ContinueWatching items={cont ?? []} />}
 
-      <CatalogFilters
-        genres={genres}
-        onSearch={() => void dispatch(m.searchSubmitted())}
-        onReset={() => void dispatch(m.filtersReset())}
+      <CatalogFilters genres={withTitles} />
+
+      <CatalogFeed
+        view={{
+          items,
+          pending: feed.isFetching && !feed.isFetchingNextPage,
+          morePending: feed.isFetchingNextPage,
+          error: errorText(feed.error),
+          hasMore: feed.hasNextPage,
+        }}
+        onMore={() => void feed.fetchNextPage()}
       />
-
-      <CatalogFeed view={view} onMore={() => void dispatch(m.moreRequested())} />
     </div>
   );
 }

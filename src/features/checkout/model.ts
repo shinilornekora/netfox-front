@@ -6,11 +6,13 @@
 //  - 202 — банк не ответил: заказ «в обработке», опрашиваем GET /orders/{id},
 //    пока recovery на сервере не доведёт его до конца.
 //  - После отказа ключ меняется: повтор с той же карты — это уже новый заказ.
-import { createAction, createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
-import { ApiError } from '@/shared/api/client';
-import { api, type CheckoutIn } from '@/shared/api/endpoints';
+//
+// Запросы — эндпоинты RTK Query (checkout, order); слайс хранит только шаг окна.
+// После оплаты инвалидируются теги Wallet/Offer/Orders/Revenue — кошелёк,
+// права на тайтл и продажи перечитаются сами, где бы они ни были открыты.
+import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { baseApi, billingApi, errorText } from '@/shared/api';
 import type { Order } from '@/shared/api/types';
-import { errorMessage } from '@/shared/lib/format';
 import { newKey } from '@/shared/lib/id';
 import type { RootState } from '@/shared/lib/redux';
 
@@ -27,7 +29,6 @@ export type Phase = 'form' | 'paying' | 'polling' | 'done' | 'failed';
 
 export interface CheckoutState {
   target: CheckoutTarget | null;
-  card: string;
   /** Idempotency-Key текущего заказа. */
   key: string;
   order: Order | null;
@@ -38,17 +39,7 @@ export interface CheckoutState {
 /** Пауза между опросами заказа; в тестах — 0. */
 export const pollDelay = { ms: 1500 };
 
-const initialState: CheckoutState = {
-  target: null,
-  card: '',
-  key: '',
-  order: null,
-  error: null,
-  phase: 'form',
-};
-
-/** Оплата прошла: модели страниц перезапрашивают права и кошелёк (см. app/listeners). */
-export const paid = createAction<Order>('checkout/paid');
+const initialState: CheckoutState = { target: null, key: '', order: null, error: null, phase: 'form' };
 
 const phaseAfter = (o: Order, current: Phase): Phase =>
   o.status === 'completed' ? 'done' : o.status === 'charging' ? current : 'failed';
@@ -62,7 +53,6 @@ export const checkoutSlice = createSlice({
       reducer(s, a: PayloadAction<{ target: CheckoutTarget; key: string }>) {
         s.target = a.payload.target;
         s.key = a.payload.key;
-        s.card = '';
         s.order = null;
         s.error = null;
         s.phase = 'form';
@@ -71,9 +61,6 @@ export const checkoutSlice = createSlice({
     },
     closed(s) {
       s.target = null;
-    },
-    cardChanged(s, a: PayloadAction<string>) {
-      s.card = a.payload;
     },
     /** Отказ банка: следующий заход — новый заказ с новым ключом. */
     retried: {
@@ -84,11 +71,9 @@ export const checkoutSlice = createSlice({
       },
       prepare: () => ({ payload: newKey() }),
     },
-    errorCleared(s) {
-      s.error = null;
-    },
     payStarted(s) {
       s.phase = 'paying';
+      s.error = null;
     },
     payAnswered(s, a: PayloadAction<Order>) {
       s.order = a.payload;
@@ -102,60 +87,39 @@ export const checkoutSlice = createSlice({
       s.order = a.payload;
       s.phase = phaseAfter(a.payload, s.phase);
     },
-    pollFailed(s) {
-      s.phase = 'polling';
-    },
   },
 });
 
-export const { opened, closed, cardChanged, retried } = checkoutSlice.actions;
-const { errorCleared, payStarted, payAnswered, payFailed, polled, pollFailed } = checkoutSlice.actions;
-
-/** POST /billing/checkout. 402 — не сбой: в теле ответа заказ с причиной отказа. */
-export async function checkoutRequest({
-  body,
-  key,
-}: {
-  body: CheckoutIn;
-  key: string;
-}): Promise<{ status: number; order: Order }> {
-  try {
-    const r = await api.checkout(body, key);
-    return { status: r.status, order: r.data };
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 402 && e.body && typeof e.body === 'object' && 'id' in e.body)
-      return { status: 402, order: e.body as Order };
-    throw e;
-  }
-}
+export const { opened, closed, retried } = checkoutSlice.actions;
+const { payStarted, payAnswered, payFailed, polled } = checkoutSlice.actions;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Пока заказ в обработке и окно открыто — опрашиваем его. */
+/** Оплата прошла: права и кошелёк изменились — сбрасываем их кэш. */
+const paid = () => baseApi.util.invalidateTags(['Wallet', 'Offer', 'Orders', 'Revenue']);
+
+/** Пока заказ в обработке и окно открыто — опрашиваем его (GET /billing/orders/{id}). */
 const pollOrder = createAsyncThunk('checkout/poll', async (id: string, { getState, dispatch }) => {
   while ((getState() as RootState).checkout.target !== null) {
     await sleep(pollDelay.ms);
-    try {
-      const o = await api.order(id);
-      dispatch(polled(o));
-      if (o.status === 'completed') dispatch(paid(o));
-      if (o.status !== 'charging') return;
-    } catch {
-      // Сеть моргнула — заказ никуда не делся, спрашиваем ещё раз.
-      dispatch(pollFailed());
-    }
+    const res = await dispatch(
+      billingApi.endpoints.order.initiate(id, { forceRefetch: true, subscribe: false }),
+    );
+    // Сеть моргнула — заказ никуда не делся, спрашиваем ещё раз.
+    if (!res.data) continue;
+    dispatch(polled(res.data));
+    if (res.data.status === 'completed') dispatch(paid());
+    if (res.data.status !== 'charging') return;
   }
 });
 
 /** «Оплатить»: заказ с ключом идемпотентности, затем — опрос, если банк не ответил сразу. */
-export const submitted = createAsyncThunk('checkout/submit', async (_: void, { getState, dispatch }) => {
-  dispatch(errorCleared());
-  const { target, card, key, phase } = (getState() as RootState).checkout;
+export const submitted = createAsyncThunk('checkout/submit', async (card: string, { getState, dispatch }) => {
+  const { target, key, phase } = (getState() as RootState).checkout;
   if (!target || phase !== 'form') return;
   dispatch(payStarted());
-  let order: Order;
-  try {
-    ({ order } = await checkoutRequest({
+  const res = await dispatch(
+    billingApi.endpoints.checkout.initiate({
       key,
       body: {
         kind: target.kind,
@@ -163,13 +127,15 @@ export const submitted = createAsyncThunk('checkout/submit', async (_: void, { g
         title_id: target.title_id,
         card_number: card.replace(/\D/g, ''),
       },
-    }));
-  } catch (e) {
-    dispatch(payFailed(errorMessage(e)));
+    }),
+  );
+  if (!res.data) {
+    dispatch(payFailed(errorText(res.error) ?? 'Неизвестная ошибка'));
     return;
   }
+  const { order } = res.data;
   dispatch(payAnswered(order));
-  if (order.status === 'completed') dispatch(paid(order));
+  if (order.status === 'completed') dispatch(paid());
   else if (order.status === 'charging') await dispatch(pollOrder(order.id));
 });
 

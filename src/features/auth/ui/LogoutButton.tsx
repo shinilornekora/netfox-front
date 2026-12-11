@@ -1,18 +1,18 @@
 import { useNavigate } from 'react-router-dom';
-import { logout } from '@/entities/session';
-import { useAppDispatch } from '@/shared/lib/redux';
+import { useLogoutMutation } from '@/shared/api';
 import { RoutePath } from '@/shared/constants';
 import { Button } from '@/shared/ui';
 
 /** «Выйти»: завершает сессию и возвращает на витрину. */
 export function LogoutButton() {
-  const dispatch = useAppDispatch();
+  const [logout, { isLoading }] = useLogoutMutation();
   const navigate = useNavigate();
   return (
     <Button
       small
+      disabled={isLoading}
       onClick={() => {
-        void dispatch(logout()).finally(() => navigate(RoutePath.catalog));
+        void logout().finally(() => navigate(RoutePath.catalog));
       }}
     >
       Выйти

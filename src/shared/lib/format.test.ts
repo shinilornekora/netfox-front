@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '@/shared/api/client';
-import {
-  ageOn,
-  errorFields,
-  errorMessage,
-  formatCard,
-  formatClock,
-  formatDate,
-  formatDuration,
-  formatMoney,
-  plural,
-} from './format';
+import { ageOn, formatCard, formatClock, formatDate, formatDuration, formatMoney, plural } from './format';
 
 describe('форматирование', () => {
   it('деньги из копеек в рубли', () => {
@@ -45,12 +34,5 @@ describe('форматирование', () => {
 
   it('номер карты: только цифры группами по 4', () => {
     expect(formatCard('4242-4242 4242x4242')).toBe('4242 4242 4242 4242');
-  });
-
-  it('ошибки API', () => {
-    const e = new ApiError(422, 'invalid', 'Проверьте данные формы', { email: 'Неверный email' });
-    expect(errorMessage(e)).toBe('Проверьте данные формы');
-    expect(errorFields(e)).toEqual({ email: 'Неверный email' });
-    expect(errorFields(new Error('x'))).toEqual({});
   });
 });

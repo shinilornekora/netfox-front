@@ -1,58 +1,71 @@
-import { useState, type FormEvent } from 'react';
-import { useAppDispatch } from '@/shared/lib/redux';
+import { useForm } from 'react-hook-form';
+import { errorText, useChangePasswordMutation } from '@/shared/api';
+import { applyServerErrors, passwordRules } from '@/shared/lib/form';
 import { Alert, Button, Card, TextField } from '@/shared/ui';
-import type { Problem } from '@/shared/lib/request';
-import { changePassword } from '../model';
 
+interface PasswordValues {
+  current_password: string;
+  new_password: string;
+  repeat: string;
+}
+
+const empty: PasswordValues = { current_password: '', new_password: '', repeat: '' };
+
+/** Смена пароля: после неё остальные устройства выходят из аккаунта (это делает сервер). */
 export function PasswordForm() {
-  const dispatch = useAppDispatch();
-  const [pending, setPending] = useState(false);
-  const [form, setForm] = useState({ current_password: '', new_password: '' });
-  const [msg, setMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const [fields, setFields] = useState<Record<string, string>>({});
+  const [changePassword, { isLoading, isSuccess, error }] = useChangePasswordMutation();
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    getValues,
+    formState: { errors },
+  } = useForm<PasswordValues>({ defaultValues: empty });
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setPending(true);
-    dispatch(changePassword(form))
+  const onSubmit = ({ current_password, new_password }: PasswordValues) =>
+    changePassword({ current_password, new_password })
       .unwrap()
-      .then(() => {
-        setForm({ current_password: '', new_password: '' });
-        setFields({});
-        setMsg({ tone: 'success', text: 'Пароль изменён. Другие устройства вышли из аккаунта' });
-      })
-      .catch((err: Problem) => {
-        setFields(err.fields);
-        setMsg({ tone: 'error', text: err.message });
-      })
-      .finally(() => setPending(false));
-  };
+      .then(() => reset(empty))
+      .catch((e: unknown) => applyServerErrors(e, setError, ['current_password', 'new_password']));
 
   return (
     <Card>
-      <form className="stack" onSubmit={submit} aria-label="Смена пароля">
+      <form className="stack" onSubmit={handleSubmit(onSubmit)} aria-label="Смена пароля" noValidate>
         <h2 style={{ margin: 0 }}>Смена пароля</h2>
-        {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
+        {error && <Alert>{errorText(error)}</Alert>}
+        {isSuccess && <Alert tone="success">Пароль изменён. Другие устройства вышли из аккаунта</Alert>}
         <TextField
           label="Текущий пароль"
           type="password"
           autoComplete="current-password"
-          required
-          value={form.current_password}
-          onChange={(e) => setForm({ ...form, current_password: e.target.value })}
-          error={fields.current_password}
+          {...register('current_password', { required: 'Введите текущий пароль' })}
+          error={errors.current_password?.message}
         />
         <TextField
           label="Новый пароль"
           type="password"
           autoComplete="new-password"
-          required
-          minLength={10}
-          value={form.new_password}
-          onChange={(e) => setForm({ ...form, new_password: e.target.value })}
-          error={fields.new_password}
+          {...register('new_password', {
+            ...passwordRules,
+            validate: (v) =>
+              v === getValues('current_password')
+                ? 'Новый пароль совпадает с текущим'
+                : passwordRules.validate(v),
+          })}
+          error={errors.new_password?.message}
         />
-        <Button type="submit" disabled={pending}>
+        <TextField
+          label="Повторите новый пароль"
+          type="password"
+          autoComplete="new-password"
+          {...register('repeat', {
+            required: 'Повторите новый пароль',
+            validate: (v) => v === getValues('new_password') || 'Пароли не совпадают',
+          })}
+          error={errors.repeat?.message}
+        />
+        <Button type="submit" disabled={isLoading}>
           Сменить пароль
         </Button>
       </form>
